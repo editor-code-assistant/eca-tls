@@ -1,0 +1,106 @@
+name: Renew *.local.eca.dev cert
+
+on:
+  schedule:
+    # Weekly. Renews only when the published cert is within 30 days of expiry.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force renewal even if not near expiry"
+        type: boolean
+        default: false
+
+# Never run two renewals at once — a half-finished NS toggle must not overlap.
+concurrency:
+  group: renew-cert
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+      # lego's Cloudflare provider reads this scoped-token var.
+      CLOUDFLARE_DNS_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      ACME_EMAIL: ${{ secrets.ACME_EMAIL }}
+      DOMAIN: "*.local.eca.dev"
+      NS_STATE_FILE: ${{ github.workspace }}/ns-backup.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lego + jq
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y jq
+          tag=$(curl -fsSL https://api.github.com/repos/go-acme/lego/releases/latest | jq -r .tag_name)
+          curl -fsSL "https://github.com/go-acme/lego/releases/download/${tag}/lego_${tag}_linux_amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin lego
+          lego --version
+
+      - name: Decide renew vs publish-only
+        id: check
+        run: |
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            echo "need=renew" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ -f public/local-eca-dev-fullchain.pem ] \
+             && openssl x509 -in public/local-eca-dev-fullchain.pem -noout -checkend $((30*86400)); then
+            echo "Published cert valid >30 days; publishing only."
+            echo "need=publish" >> "$GITHUB_OUTPUT"
+          else
+            echo "Cert missing or <30 days; renewing."
+            echo "need=renew" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Remove local.eca.dev NS delegation
+        if: steps.check.outputs.need == 'renew'
+        run: |
+          ./scripts/cf-dns.sh backup-ns
+          ./scripts/cf-dns.sh delete-ns
+          echo "Waiting ~5.5m for delegation caches to expire (NS TTL 300s)..."
+          sleep 330
+
+      - name: Issue certificate (lego DNS-01 via Cloudflare)
+        if: steps.check.outputs.need == 'renew'
+        id: issue
+        run: |
+          lego --accept-tos --email "$ACME_EMAIL" --dns cloudflare \
+            --domains "$DOMAIN" --key-type ec256 --path "$PWD/.lego" run
+          cp "$PWD/.lego/certificates/_.local.eca.dev.crt" public/local-eca-dev-fullchain.pem
+          cp "$PWD/.lego/certificates/_.local.eca.dev.key" public/local-eca-dev-privkey.pem
+          openssl x509 -in public/local-eca-dev-fullchain.pem -noout -subject -enddate -ext subjectAltName
+
+      - name: Restore local.eca.dev NS delegation
+        if: ${{ always() && steps.check.outputs.need == 'renew' }}
+        run: ./scripts/cf-dns.sh restore-ns
+
+      - name: Publish to GitHub Pages (tls.eca.dev)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./public
+          cname: tls.eca.dev
+
+      - name: Commit renewed cert to main
+        if: steps.check.outputs.need == 'renew' && steps.issue.outcome == 'success'
+        continue-on-error: true
+        run: |
+          git config user.name "eca-tls-bot"
+          git config user.email "bot@eca.dev"
+          git add public/local-eca-dev-fullchain.pem public/local-eca-dev-privkey.pem
+          git commit -m "Renew *.local.eca.dev cert (expires $(openssl x509 -in public/local-eca-dev-fullchain.pem -noout -enddate | cut -d= -f2))" \
+            && git push || echo "nothing to commit / push skipped"
+
+      - name: Alert on failure
+        if: failure()
+        run: |
+          echo "::error::*.local.eca.dev renewal failed — VERIFY the NS delegation was restored!"
+          if [ -n "${{ secrets.ALERT_WEBHOOK }}" ]; then
+            curl -fsS -X POST -H 'Content-Type: application/json' \
+              -d '{"text":"eca-tls: *.local.eca.dev renewal FAILED. Verify local.eca.dev NS delegation is restored in Cloudflare."}' \
+              "${{ secrets.ALERT_WEBHOOK }}" || true
+          fi
