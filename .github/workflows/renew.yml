@@ -36,8 +36,9 @@ jobs:
       - name: Install lego + jq
         run: |
           sudo apt-get update -y && sudo apt-get install -y jq
-          tag=$(curl -fsSL https://api.github.com/repos/go-acme/lego/releases/latest | jq -r .tag_name)
-          curl -fsSL "https://github.com/go-acme/lego/releases/download/${tag}/lego_${tag}_linux_amd64.tar.gz" \
+          # Pinned: lego v5 (urfave/cli v3) changed the CLI; v4 keeps the classic flags.
+          LEGO_VERSION=v4.35.2
+          curl -fsSL "https://github.com/go-acme/lego/releases/download/${LEGO_VERSION}/lego_${LEGO_VERSION}_linux_amd64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin lego
           lego --version
 
