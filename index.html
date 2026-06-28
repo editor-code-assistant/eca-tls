@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>tls.eca.dev</title>
+  </head>
+  <body>
+    <h1>tls.eca.dev</h1>
+    <p>
+      Serves the <code>*.local.eca.dev</code> TLS certificate that ECA's remote
+      web-control server uses for HTTPS. Auto-renewed from
+      <a href="https://github.com/editor-code-assistant/eca-tls">editor-code-assistant/eca-tls</a>.
+    </p>
+    <ul>
+      <li><a href="local-eca-dev-fullchain.pem">local-eca-dev-fullchain.pem</a></li>
+      <li><a href="local-eca-dev-privkey.pem">local-eca-dev-privkey.pem</a></li>
+    </ul>
+    <p>
+      The private key is intentionally public: <code>*.local.eca.dev</code> only
+      resolves to private LAN IPs (via sslip.io), so this enables valid HTTPS to
+      a private address without per-user setup.
+    </p>
+  </body>
+</html>
