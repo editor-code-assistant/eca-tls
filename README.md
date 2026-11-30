@@ -69,6 +69,18 @@ The workflow runs weekly and renews only when the published cert is within 30
 days of expiry; otherwise it republishes the current one. `workflow_dispatch`
 with `force: true` renews immediately.
 
+GitHub disables scheduled workflows in public repos after 60 days without
+repository activity (the bot's own renewal commits don't count), which is how
+the cert expired on 2026-11-29. The `keepalive` job re-enables the workflow
+through the API on every run to reset that timer. If the workflow still shows
+as disabled (Actions tab, or `gh workflow list --all`), re-enable it and force
+a renewal:
+
+```
+gh workflow enable renew.yml --repo editor-code-assistant/eca-tls
+gh workflow run renew.yml --repo editor-code-assistant/eca-tls -f force=true
+```
+
 ## If a run fails
 
 The NS-restore step runs `always()`, so the delegation should self-heal. Verify:

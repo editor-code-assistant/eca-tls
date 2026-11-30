@@ -105,3 +105,22 @@ jobs:
               -d '{"text":"eca-tls: *.local.eca.dev renewal FAILED. Verify local.eca.dev NS delegation is restored in Cloudflare."}' \
               "${{ secrets.ALERT_WEBHOOK }}" || true
           fi
+
+  # GitHub disables a public repo's scheduled workflows after 60 days without
+  # repository activity, and this workflow's own GITHUB_TOKEN commits don't
+  # count: that is how renewals silently stopped and the cert expired on
+  # 2026-11-29. Re-enabling the workflow through the API on every run resets
+  # the inactivity timer. A separate job, so it still runs when renew fails.
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the weekly schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/renew.yml/enable"
+          state=$(gh api "repos/${{ github.repository }}/actions/workflows/renew.yml" --jq .state)
+          echo "renew.yml state: $state"
+          [ "$state" = "active" ]
